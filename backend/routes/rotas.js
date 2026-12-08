@@ -5,6 +5,7 @@ import {
   criarCobrancaPix,
   simularConfirmacaoPix,
 } from '../controllers/pagamentoController.js';
+import { gerarTokenRefeicao } from '../controllers/passesController.js';
 
 const router = Router();
 
@@ -14,5 +15,7 @@ router.use('/usuarios', usuarioRotas);
 
 router.post('/pagamentos/pix', criarCobrancaPix);
 router.post('/pagamentos/:pagamentoId/simular-confirmacao', simularConfirmacaoPix);
+
+router.post('/passes/gerar', gerarTokenRefeicao);
 
 export default router;

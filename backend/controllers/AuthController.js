@@ -11,20 +11,34 @@ export async function cadastrar(req, res, next) {
       return res.status(400).json({ erro: 'Nome, e-mail e senha são obrigatórios.' });
     }
 
-    const existente = await prisma.usuario.findUnique({ where: { email } });
+    const tipoUsuario = tipo === 'VISITANTE' ? 'VISITANTE' : 'ESTUDANTE';
+
+    if (tipoUsuario === 'ESTUDANTE' && !matricula?.trim()) {
+      return res.status(400).json({ erro: 'A matrícula (RA) é obrigatória para estudantes.' });
+    }
+
+    const existente = await prisma.usuario.findUnique({ where: { email: email.trim().toLowerCase() } });
     if (existente) {
       return res.status(409).json({ erro: 'Este e-mail já está cadastrado.' });
     }
 
+    if (tipoUsuario === 'ESTUDANTE') {
+      const matriculaEmUso = await prisma.usuario.findFirst({
+        where: { matricula: matricula.trim() },
+      });
+      if (matriculaEmUso) {
+        return res.status(409).json({ erro: 'Esta matrícula já está cadastrada.' });
+      }
+    }
+
     const senhaHash = await bcrypt.hash(senha, 10);
 
-    // Cria o usuário e sua conta de créditos inicial na mesma operação
     const usuario = await prisma.usuario.create({
       data: {
-        nome,
-        email,
-        matricula: matricula || null,
-        tipo: tipo || 'ESTUDANTE',
+        nome: nome.trim(),
+        email: email.trim().toLowerCase(),
+        matricula: tipoUsuario === 'ESTUDANTE' ? matricula.trim() : null,
+        tipo: tipoUsuario,
         senhaHash,
         conta: {
           create: {

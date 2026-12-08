@@ -46,7 +46,6 @@ export async function buscarHomeUsuario(req, res, next) {
             expiraEm: true,
           },
           orderBy: { criadoEm: 'desc' },
-          take: 1,
         },
       },
     });
@@ -55,14 +54,16 @@ export async function buscarHomeUsuario(req, res, next) {
       return res.status(404).json({ erro: 'Usuário não encontrado.' });
     }
 
+    const valorUnitarioCentavos = usuario.tipo === 'VISITANTE' ? 1600 : 710;
     const saldoCentavos = usuario.conta?.saldoCentavos ?? 0;
-    const refeicoesDisponiveis = Math.floor(saldoCentavos / 710);
+    const refeicoesDisponiveis = Math.floor(saldoCentavos / valorUnitarioCentavos);
 
     return res.json({
       id: usuario.id,
       nome: usuario.nome,
       tipo: usuario.tipo,
       matricula: usuario.matricula,
+      valorUnitarioCentavos,
       saldoCentavos,
       refeicoesDisponiveis,
       saldoFormatado: (saldoCentavos / 100).toLocaleString('pt-BR', {
@@ -70,7 +71,7 @@ export async function buscarHomeUsuario(req, res, next) {
         currency: 'BRL',
       }),
       carteirinhaAtiva: usuario.carteirinhas[0] || null,
-      passeAtivo: usuario.passes[0] || null,
+      passesAtivos: usuario.passes || [],
       movimentacoes: usuario.conta?.movimentacoes || [],
     });
   } catch (error) {

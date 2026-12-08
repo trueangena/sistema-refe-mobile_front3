@@ -1,25 +1,13 @@
 import crypto from 'crypto';
 import prisma from '../config/prisma.js';
 
-function gerarSenhaPasse() {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let senha = '';
-  for (let i = 0; i < 8; i++) {
-    senha += chars[crypto.randomInt(0, chars.length)];
-  }
-  return senha;
-}
-
 // POST /api/pagamentos/pix -> Cria Compra + Pagamento PENDENTE
 export async function criarCobrancaPix(req, res, next) {
   try {
-    const { usuarioId, valorCentavos, tipo } = req.body;
-    const valorNumerico = Number(valorCentavos);
+    const { usuarioId, valorCentavos } = req.body;
 
-    if (!usuarioId || !valorNumerico || valorNumerico < 710 || valorNumerico % 710 !== 0) {
-      return res.status(400).json({
-        erro: 'O valor da recarga deve ser um múltiplo de R$ 7,10.',
-      });
+    if (!usuarioId) {
+      return res.status(400).json({ erro: 'Usuário é obrigatório.' });
     }
 
     const usuario = await prisma.usuario.findUnique({ where: { id: usuarioId } });
@@ -27,8 +15,17 @@ export async function criarCobrancaPix(req, res, next) {
       return res.status(404).json({ erro: 'Usuário não encontrado.' });
     }
 
-    const tipoCompra =
-      tipo || (usuario.tipo === 'VISITANTE' ? 'REFEICAO_VISITANTE' : 'RECARGA_CREDITO');
+    const valorUnitario = usuario.tipo === 'VISITANTE' ? 1600 : 710;
+    const valorNumerico = Number(valorCentavos);
+
+    if (!valorNumerico || valorNumerico < valorUnitario || valorNumerico % valorUnitario !== 0) {
+      return res.status(400).json({
+        erro: `O valor da recarga deve ser um múltiplo de ${(valorUnitario / 100).toLocaleString(
+          'pt-BR',
+          { style: 'currency', currency: 'BRL' }
+        )}.`,
+      });
+    }
 
     const expiraEm = new Date(Date.now() + 15 * 60 * 1000);
     const idExterno = `SIM_${crypto.randomUUID()}`;
@@ -39,7 +36,7 @@ export async function criarCobrancaPix(req, res, next) {
     const compra = await prisma.compra.create({
       data: {
         usuarioId,
-        tipo: tipoCompra,
+        tipo: 'RECARGA_CREDITO',
         valorCentavos: valorNumerico,
         status: 'PENDENTE',
         expiraEm,
@@ -49,7 +46,7 @@ export async function criarCobrancaPix(req, res, next) {
             idExterno,
             metodo: 'PIX',
             status: 'PENDENTE',
-            valorCentavos: valorNumerico, 
+            valorCentavos: valorNumerico,
             pixCopiaECola,
             expiraEm,
             simulado: true,
@@ -76,7 +73,7 @@ export async function criarCobrancaPix(req, res, next) {
   }
 }
 
-// POST /api/pagamentos/:pagamentoId/simular-confirmacao -> Confirma Pix e credita saldo ou gera passe
+// POST /api/pagamentos/:pagamentoId/simular-confirmacao -> Confirma Pix e credita saldo
 export async function simularConfirmacaoPix(req, res, next) {
   try {
     const { pagamentoId } = req.params;
@@ -107,41 +104,27 @@ export async function simularConfirmacaoPix(req, res, next) {
         data: { status: 'PAGA', pagaEm: agora },
       });
 
-      if (pagamento.compra.tipo === 'RECARGA_CREDITO') {
-        const conta = await tx.contaCredito.upsert({
-          where: { usuarioId: pagamento.compra.usuarioId },
-          update: { saldoCentavos: { increment: pagamento.valorCentavos } },
-          create: {
-            usuarioId: pagamento.compra.usuarioId,
-            saldoCentavos: pagamento.valorCentavos,
-          },
-        });
+      const conta = await tx.contaCredito.upsert({
+        where: { usuarioId: pagamento.compra.usuarioId },
+        update: { saldoCentavos: { increment: pagamento.valorCentavos } },
+        create: {
+          usuarioId: pagamento.compra.usuarioId,
+          saldoCentavos: pagamento.valorCentavos,
+        },
+      });
 
-        await tx.movimentacao.create({
-          data: {
-            contaId: conta.id,
-            tipo: 'CREDITO_RECARGA',
-            valorCentavos: pagamento.valorCentavos,
-            saldoAposCentavos: conta.saldoCentavos,
-            compraId: pagamento.compraId,
-            descricao: 'Recarga via Pix (Simulado)',
-          },
-        });
+      await tx.movimentacao.create({
+        data: {
+          contaId: conta.id,
+          tipo: 'CREDITO_RECARGA',
+          valorCentavos: pagamento.valorCentavos,
+          saldoAposCentavos: conta.saldoCentavos,
+          compraId: pagamento.compraId,
+          descricao: 'Recarga via Pix (Simulado)',
+        },
+      });
 
-        return { saldoCentavos: conta.saldoCentavos, passe: null };
-      } else {
-        const passe = await tx.passe.create({
-          data: {
-            compraId: pagamento.compraId,
-            usuarioId: pagamento.compra.usuarioId,
-            senha: gerarSenhaPasse(),
-            status: 'ATIVO',
-            expiraEm: new Date(Date.now() + 120 * 60 * 1000), // 2h de validade
-          },
-        });
-
-        return { saldoCentavos: null, passe };
-      }
+      return { saldoCentavos: conta.saldoCentavos };
     });
 
     return res.json({
